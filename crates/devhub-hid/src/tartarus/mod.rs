@@ -61,11 +61,6 @@ impl Runtime {
         #[cfg(windows)]
         {
             if let Some(active) = self.engine.as_mut() {
-                if engine::synapse_running() {
-                    return Err(HubError::Io(
-                        "Synapse が起動したためキー変換を停止しました".into(),
-                    ));
-                }
                 active.update(&next.map)
             } else {
                 self.engine = Some(engine::Engine::start(&self.dev, &next.map)?);

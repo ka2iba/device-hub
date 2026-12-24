@@ -197,7 +197,7 @@ impl Shell {
                                 this.hub
                                     .switch_backend(Arc::new(devhub_core::demo::DemoHub::new()));
                             } else {
-                                match devhub_hid::connect() {
+                                match devhub_hid::connect_with_host_mappings() {
                                     Ok(b) => this.hub.switch_backend(b),
                                     Err(e) => {
                                         this.toast(format!("HID を開けません: {e}"), true, cx)

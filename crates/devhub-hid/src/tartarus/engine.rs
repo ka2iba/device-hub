@@ -197,11 +197,18 @@ impl Engine {
         )
         .unwrap();
         let key = CString::new(format!("synapse_555_{container}")).unwrap();
-        if mode::get(dev)? != 0 {
-            return Err(error(
-                "すでに他のソフトが使用中です。終了後に接続し直してください",
-            ));
-        }
+        let check_available = || {
+            if synapse_running() {
+                return Err(error("先に通知領域から Synapse を終了してください"));
+            }
+            if mode::get(dev)? != 0 {
+                return Err(error(
+                    "すでに他のソフトが使用中です。終了後に接続し直してください",
+                ));
+            }
+            Ok(())
+        };
+        check_available()?;
         if FAILED.load(Ordering::Acquire) || IN_USE.swap(true, Ordering::AcqRel) {
             return Err(error("使用中、または再起動が必要です"));
         }
@@ -218,6 +225,8 @@ impl Engine {
         // SAFETY: API の呼び出しは唯一の Engine のみ。callback はすべて静的。
         unsafe { (api.init)(initialized) };
         wait(&INIT, "エンジン初期化")?;
+        // 初期化中に Synapse が起動した場合は DLL だけを終了し、モードには触れない。
+        check_available()?;
         let result = (|| {
             mode::set(dev, 3)?;
             engine.registered = true;
@@ -228,13 +237,18 @@ impl Engine {
         })();
         if let Err(e) = result {
             drop(engine);
-            mode::set(dev, 0)?;
+            if !synapse_running() {
+                mode::set(dev, 0)?;
+            }
             return Err(e);
         }
         Ok(engine)
     }
 
     pub(super) fn update(&mut self, map: &[KeyAction]) -> HubResult<()> {
+        if synapse_running() {
+            return Err(error("Synapse が起動したためキー変換を停止しました"));
+        }
         self.version += 1;
         let data = CString::new(payload::encode(map, self.version)).unwrap();
         ACCEPTED.store(0, Ordering::Release);

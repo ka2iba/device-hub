@@ -20,7 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     result
 }
 fn run(test: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let hub = devhub_hid::connect()?;
+    let hub = devhub_hid::connect_with_host_mappings()?;
     let list = hub
         .scan()?
         .into_iter()

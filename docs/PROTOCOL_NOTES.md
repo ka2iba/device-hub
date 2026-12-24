@@ -1137,6 +1137,7 @@ Windows x64、FW 1.0、既存の Razer ドライバー、RazerAppEngine 4.0.896 
 
 ### 適用と検証範囲
 
+- キー変換の自動適用には専用の `connect_with_host_mappings()` を使う。通常の `connect()` を使う OBS や診断ツールでは Tartarus V2 を列挙だけに留め、保存済み設定に触れない。
 - 通常のキー入力は既存ドライバーと DLL が扱う。入力リダイレクトを有効にすると実機で入力が止まったため使用しない。グローバルキーフックも使用しない。
 - DLL の初期化、USB 登録、`driver ready` を順に確認。DLL 内の `synapse_555_{ContainerId}` に schemaVersion 14 の設定を渡し、受付と `json data applied` の完了を待つ。変更した入力だけ押下・解放の対を作る。スキャンコードの flag は bit 0 が解放、bit 1 が E0。互換性用の hash は `mappings` オブジェクトのキーを再帰的に整列して空白なしの UTF-8 JSON にした値から算出。既存の Synapse 保存ファイルを設定元には使わない。
 - `cargo run -p devhub-hid --example tartarus` は一時 APPDATA で有効化せずに列挙と FW を確認する。`-- --test` を明示した場合に限り 01→7 と十字↑→8 を一時適用し、Enter または 150 秒で解除する。実機検証時は別途 Synapse 設定の退避と終了後の照合を実施した。

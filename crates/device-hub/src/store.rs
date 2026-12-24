@@ -238,7 +238,7 @@ pub struct Hub {
 pub fn connect_backend() -> (Arc<dyn HubBackend>, bool) {
     let force_demo = std::env::var_os("DEVHUB_DEMO").is_some();
     if !force_demo {
-        match devhub_hid::connect() {
+        match devhub_hid::connect_with_host_mappings() {
             Ok(b) => return (b, false),
             Err(e) => eprintln!("[devhub] HID を開けませんでした ({e}) — デモで起動します"),
         }
