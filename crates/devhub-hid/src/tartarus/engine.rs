@@ -14,21 +14,21 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+    Foundation::{CloseHandle, GetLastError, ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE},
     System::Diagnostics::ToolHelp::*,
 };
 
-pub(super) fn synapse_running() -> bool {
+pub(super) fn synapse_running() -> HubResult<bool> {
     // SAFETY: プロセス名のみを照合。列挙に失敗したら機器を操作しない。
     unsafe {
         let h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if h == INVALID_HANDLE_VALUE {
-            return true;
+            return Err(error("Synapse の起動状態を確認できません"));
         }
         let mut p: PROCESSENTRY32W = std::mem::zeroed();
         p.dwSize = size_of::<PROCESSENTRY32W>() as u32;
         let mut more = Process32FirstW(h, &mut p);
-        let mut running = more == 0;
+        let mut running = false;
         while more != 0 {
             let exe = p.szExeFile.split(|c| *c == 0).next().unwrap_or_default();
             let exe = String::from_utf16_lossy(exe);
@@ -45,8 +45,12 @@ pub(super) fn synapse_running() -> bool {
             }
             more = Process32NextW(h, &mut p);
         }
+        let complete = running || GetLastError() == ERROR_NO_MORE_FILES;
         CloseHandle(h);
-        running
+        if !complete {
+            return Err(error("Synapse の起動状態を確認できません"));
+        }
+        Ok(running)
     }
 }
 
@@ -183,8 +187,12 @@ pub(super) struct Engine {
 }
 
 impl Engine {
-    pub(super) fn start(dev: &HidDevice, map: &[KeyAction]) -> HubResult<Self> {
-        if synapse_running() {
+    pub(super) fn start(
+        dev: &HidDevice,
+        map: &[KeyAction],
+        owner: &mut mode::Ownership,
+    ) -> HubResult<Self> {
+        if synapse_running()? {
             return Err(error("先に通知領域から Synapse を終了してください"));
         }
         let (container, instance) = identity::identify()?;
@@ -198,7 +206,7 @@ impl Engine {
         .unwrap();
         let key = CString::new(format!("synapse_555_{container}")).unwrap();
         let check_available = || {
-            if synapse_running() {
+            if synapse_running()? {
                 return Err(error("先に通知領域から Synapse を終了してください"));
             }
             if mode::get(dev)? != 0 {
@@ -227,26 +235,19 @@ impl Engine {
         wait(&INIT, "エンジン初期化")?;
         // 初期化中に Synapse が起動した場合は DLL だけを終了し、モードには触れない。
         check_available()?;
-        let result = (|| {
-            mode::set(dev, 3)?;
-            engine.registered = true;
-            unsafe { (api.add)(engine.info.as_ptr(), event, added) };
-            wait(&ADDED, "USB 登録")?;
-            wait(&READY, "Razer ドライバーの準備")?;
-            engine.update(map)
-        })();
-        if let Err(e) = result {
-            drop(engine);
-            if !synapse_running() {
-                mode::set(dev, 0)?;
-            }
-            return Err(e);
-        }
+        // 起動途中の失敗も Runtime::stop が復元する。DLL を先に解放するため、
+        // 復元の責任はこの Engine 自体には持たせない。
+        owner.enter(|| mode::set(dev, 3))?;
+        engine.registered = true;
+        unsafe { (api.add)(engine.info.as_ptr(), event, added) };
+        wait(&ADDED, "USB 登録")?;
+        wait(&READY, "Razer ドライバーの準備")?;
+        engine.update(map)?;
         Ok(engine)
     }
 
     pub(super) fn update(&mut self, map: &[KeyAction]) -> HubResult<()> {
-        if synapse_running() {
+        if synapse_running()? {
             return Err(error("Synapse が起動したためキー変換を停止しました"));
         }
         self.version += 1;

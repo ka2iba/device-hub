@@ -12,6 +12,39 @@ const GET_MODE: u8 = 0x84;
 const SET_MODE: u8 = 0x04;
 type Report = [u8; 91]; // report ID 0 + 本体 90 バイト
 
+/// DLL の有無と独立して、この接続でモード復元が必要かを保持する。
+/// 設定送信後に読み戻しだけが失敗した場合も復元の対象とする。
+#[derive(Default)]
+pub(super) struct Ownership {
+    pending: bool,
+}
+
+impl Ownership {
+    pub(super) fn enter(&mut self, switch: impl FnOnce() -> HubResult<()>) -> HubResult<()> {
+        self.pending = true;
+        switch()
+    }
+
+    pub(super) fn hand_off(&mut self) {
+        self.pending = false;
+    }
+
+    pub(super) fn restore(
+        &mut self,
+        synapse: impl FnOnce() -> HubResult<bool>,
+        normal: impl FnOnce() -> HubResult<()>,
+    ) -> HubResult<()> {
+        if self.pending {
+            if !synapse()? {
+                normal()?;
+            }
+            // Synapse が管理を引き継いだか、モード 0 の読み戻しまで成功した。
+            self.hand_off();
+        }
+        Ok(())
+    }
+}
+
 fn checksum(body: &[u8]) -> u8 {
     body[2..88].iter().fold(0, |sum, byte| sum ^ byte)
 }
@@ -102,6 +135,37 @@ pub(super) fn set(dev: &HidDevice, mode: u8) -> HubResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restore_retries_after_engine_removal_until_confirmed() {
+        let mut owner = Ownership::default();
+        owner.enter(|| Ok(())).unwrap();
+        let idle = || Ok(false);
+        assert!(owner.restore(idle, || Err(HubError::Disconnected)).is_err());
+        assert!(owner.pending);
+        // プロセス照会に失敗しても所有権は捨てない。
+        assert!(owner
+            .restore(|| Err(HubError::Disconnected), || panic!())
+            .is_err());
+        let mut calls = 0;
+        owner
+            .restore(idle, || {
+                calls += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(calls, 1);
+        owner.restore(|| panic!(), || panic!()).unwrap();
+    }
+
+    #[test]
+    fn failed_entry_still_needs_cleanup_unless_synapse_takes_over() {
+        let mut owner = Ownership::default();
+        assert!(owner.enter(|| Err(HubError::Disconnected)).is_err());
+        assert!(owner.pending);
+        owner.restore(|| Ok(true), || panic!()).unwrap();
+        assert!(!owner.pending);
+    }
 
     #[test]
     fn requests_have_id_zero_and_correct_xor() {

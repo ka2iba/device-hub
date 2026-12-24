@@ -30,6 +30,8 @@ struct Runtime {
     id: DeviceId,
     #[cfg(windows)]
     engine: Option<engine::Engine>,
+    #[cfg(windows)]
+    owner: mode::Ownership,
     config: Profile,
     path: PathBuf,
     closed: bool,
@@ -37,10 +39,14 @@ struct Runtime {
 impl Runtime {
     fn stop(&mut self) -> HubResult<()> {
         #[cfg(windows)]
-        if let Some(active) = self.engine.take() {
-            drop(active);
-            if !engine::synapse_running() {
-                mode::set(&self.dev, 0)?;
+        {
+            drop(self.engine.take());
+            // 通常終了でも一時的な I/O エラーなら再試行する。失敗が続けば
+            // 後続のオフ操作・再有効化・終了処理が再び復元を試みる。
+            let normal = || mode::set(&self.dev, 0);
+            if self.owner.restore(engine::synapse_running, normal).is_err() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                self.owner.restore(engine::synapse_running, normal)?;
             }
         }
         Ok(())
@@ -63,7 +69,12 @@ impl Runtime {
             if let Some(active) = self.engine.as_mut() {
                 active.update(&next.map)
             } else {
-                self.engine = Some(engine::Engine::start(&self.dev, &next.map)?);
+                self.stop()?;
+                self.engine = Some(engine::Engine::start(
+                    &self.dev,
+                    &next.map,
+                    &mut self.owner,
+                )?);
                 Ok(())
             }
         }
@@ -83,7 +94,7 @@ impl Runtime {
             _ => next.map = keymap::edit(&next.map, change)?,
         }
         if self.config == next {
-            return Ok(());
+            return if next.enabled { Ok(()) } else { self.stop() };
         }
         // 書き込みに失敗した状態を UI に適用済みと表示しない。変換失敗時は通常入力へ戻す。
         if let Err(e) = self.switch(&next).and_then(|()| next.save(&self.path)) {
@@ -112,10 +123,11 @@ pub(crate) fn pause_if_conflict() {
     let Ok(mut runtime) = state.try_lock() else {
         return;
     };
-    if runtime.engine.is_none() || !engine::synapse_running() {
+    if runtime.engine.is_none() || !matches!(engine::synapse_running(), Ok(true)) {
         return;
     }
     drop(runtime.engine.take());
+    runtime.owner.hand_off();
     if let Err(e) = runtime.disable() {
         eprintln!("{e}");
     }
@@ -158,7 +170,7 @@ pub(crate) fn open(dev: HidDevice, info: DeviceInfo, events: Option<Watcher>) ->
     let path = profile::path()?;
     let config = Profile::load(&path)?;
     #[cfg(windows)]
-    if !engine::synapse_running() {
+    if matches!(engine::synapse_running(), Ok(false)) {
         info.firmware = mode::firmware(&dev).ok()
     }
     let mut state = Runtime {
@@ -173,12 +185,18 @@ pub(crate) fn open(dev: HidDevice, info: DeviceInfo, events: Option<Watcher>) ->
         closed: false,
         #[cfg(windows)]
         engine: None,
+        #[cfg(windows)]
+        owner: mode::Ownership::default(),
     };
     let mut note = None;
     if config.enabled {
         if let Err(e) = state.switch(&config) {
+            let stopped = state.stop();
             state.disable()?;
-            note = Some(format!("接続時の自動適用に失敗しました。{e}"))
+            note = Some(match stopped {
+                Ok(()) => format!("接続時の自動適用に失敗しました。{e}"),
+                Err(restore) => format!("通常モードへの復帰に失敗しました。{restore}"),
+            });
         }
     }
     let state = Arc::new(Mutex::new(state));
