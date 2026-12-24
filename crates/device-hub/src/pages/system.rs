@@ -57,6 +57,7 @@ impl Shell {
                         DriverKind::Atk => "ATK HUB 互換".into(),
                         DriverKind::Lamzu => "LAMZU Aurora 互換".into(),
                         DriverKind::LogitechG600 => "Logitech G600 (オンボード)".into(),
+                        DriverKind::TartarusV2 => "Tartarus V2 (PC 側で割り当て)".into(),
                         DriverKind::Unsupported => "未対応".into(),
                     },
                 ))

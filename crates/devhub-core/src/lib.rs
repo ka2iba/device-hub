@@ -13,6 +13,7 @@ pub mod lamzu;
 pub mod model;
 pub mod peq;
 pub mod registry;
+pub mod tartarus;
 
 pub use backend::{DeviceDriver, HubBackend, HubError, HubEvent, HubResult};
 pub use model::*;

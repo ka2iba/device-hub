@@ -26,6 +26,7 @@ pub mod lamzu;
 #[allow(dead_code)]
 mod mousefit;
 mod mousefit8;
+mod tartarus;
 /// 生 HID チャネル。診断 example (axraw 等) が直接フレームを投げるために公開。
 #[doc(hidden)]
 pub mod transport;
@@ -34,8 +35,18 @@ mod xsyd;
 
 /// 実機バックエンドの入口。HID が開けなければ Err (UI はデモへ落ちる)。
 pub fn connect() -> HubResult<Arc<dyn HubBackend>> {
+    connect_inner(false)
+}
+
+/// キー変換を管理するアプリ専用。通常の列挙や診断で保存設定を自動適用しない。
+pub fn connect_with_host_mappings() -> HubResult<Arc<dyn HubBackend>> {
+    connect_inner(true)
+}
+
+fn connect_inner(host_mappings: bool) -> HubResult<Arc<dyn HubBackend>> {
     let api = transport::open()?;
     Ok(Arc::new(RealHub {
+        host_mappings,
         api: Mutex::new(api),
         paths: Mutex::new(HashMap::new()),
         drivers: Mutex::new(HashMap::new()),
@@ -47,7 +58,7 @@ pub fn connect() -> HubResult<Arc<dyn HubBackend>> {
 }
 
 /// ドライバ種別ごとの実装が済んでいるか。
-fn driver_ready(kind: DriverKind) -> bool {
+fn driver_ready(kind: DriverKind, host_mappings: bool) -> bool {
     match kind {
         DriverKind::Xsyd => true,
         DriverKind::Mousefit => true,
@@ -55,11 +66,13 @@ fn driver_ready(kind: DriverKind) -> bool {
         DriverKind::Atk => true,
         DriverKind::Lamzu => true,
         DriverKind::LogitechG600 => true,
+        DriverKind::TartarusV2 => host_mappings && cfg!(windows),
         DriverKind::Unsupported => false,
     }
 }
 
 pub struct RealHub {
+    host_mappings: bool,
     api: Mutex<hidapi::HidApi>,
     /// `DeviceId.0` → HID path (最後の scan 時点)。
     paths: Mutex<HashMap<String, CString>>,
@@ -83,6 +96,10 @@ type Watcher = Arc<dyn Fn(HubEvent) + Send + Sync>;
 
 impl HubBackend for RealHub {
     fn scan(&self) -> HubResult<Vec<DeviceInfo>> {
+        #[cfg(windows)]
+        if self.host_mappings {
+            tartarus::pause_if_conflict();
+        }
         let mut api = self.api.lock().unwrap_or_else(|p| p.into_inner());
         api.refresh_devices()
             .map_err(|e| HubError::Io(e.to_string()))?;
@@ -138,7 +155,7 @@ impl HubBackend for RealHub {
                 serial,
                 driver: spec.driver,
                 battery: None,
-                supported: driver_ready(spec.driver),
+                supported: driver_ready(spec.driver, self.host_mappings),
                 asleep: false,
                 board_id: None,
             });
@@ -184,6 +201,10 @@ impl HubBackend for RealHub {
         }
         let (vid, pid) = parse_id(id).ok_or_else(|| HubError::NotFound(id.clone()))?;
         let spec = known_spec(vid, pid).ok_or_else(|| HubError::NotFound(id.clone()))?;
+        // ID を直接渡す呼び出し元でも、ハンドルを開く前に制限する。
+        if !driver_ready(spec.driver, self.host_mappings) {
+            return Err(HubError::NotImplemented("この接続でのデバイス操作"));
+        }
         // 列挙の更新と生成が重なると、切れた古いパスで開いたドライバを
         // 登録してしまう — 登録前にパス世代を再確認し、変わっていればやり直す。
         for _ in 0..3 {
@@ -290,6 +311,7 @@ impl RealHub {
             DriverKind::Atk => Arc::new(atk::open(dev, info, events)?),
             DriverKind::Lamzu => Arc::new(lamzu::open(dev, info, events)?),
             DriverKind::LogitechG600 => Arc::new(g600::open(dev, info, events)?),
+            DriverKind::TartarusV2 => Arc::new(tartarus::open(dev, info, events)?),
             DriverKind::Unsupported => {
                 return Err(HubError::NotImplemented("このデバイスのドライバ"))
             }
@@ -324,4 +346,22 @@ fn fxhash(b: &[u8]) -> u32 {
         h = h.wrapping_mul(0x01000193);
     }
     h
+}
+
+/// アプリ終了時、ワーカースレッドの終了を待たず PC 側の変換を解除する。
+pub fn shutdown_host_mappings() {
+    tartarus::shutdown();
+}
+
+#[cfg(test)]
+mod host_mapping_tests {
+    use super::*;
+
+    #[test]
+    fn host_mapping_drivers_require_the_application_connection() {
+        assert!(!driver_ready(DriverKind::TartarusV2, false));
+        assert_eq!(driver_ready(DriverKind::TartarusV2, true), cfg!(windows));
+        assert!(driver_ready(DriverKind::Xsyd, false));
+        assert!(driver_ready(DriverKind::LogitechG600, false));
+    }
 }

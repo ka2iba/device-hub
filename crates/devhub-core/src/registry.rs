@@ -58,6 +58,20 @@ const fn mf(
 /// `PIDWired` / `PIDWireless` / `PIDWireless4K8K` から。usage_page/usage は
 /// HTS Plus Pro 実機 (0xFF02 / 0x02) と同じと仮定 — **他機種は実機で要確認**。
 pub const KNOWN: &[KnownDevice] = &[
+    // MI_02 のみ。MI_00 / MI_01 の複数のキーボード入力を重複登録しない。
+    KnownDevice {
+        vid: 0x1532,
+        pid: 0x022B,
+        usage_page: Some(0x01),
+        usage: Some(0x02),
+        kind: DeviceKind::Keyboard,
+        vendor: "Razer",
+        model: "tartarus-v2",
+        name: "Razer Tartarus V2",
+        transport: Transport::Wired,
+        driver: DriverKind::TartarusV2,
+        verified: true, // 01 と十字↑の変換、02 の素通し、通常モード復帰
+    },
     KnownDevice {
         vid: 0x046D,
         pid: 0xC24A,
