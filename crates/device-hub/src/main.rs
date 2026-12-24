@@ -41,6 +41,11 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
             gpui_kit::init(cx);
+            cx.on_app_quit(|_| {
+                devhub_hid::shutdown_host_mappings();
+                std::future::ready(())
+            })
+            .detach();
             // フォント登録は選択の後 — 使う書体だけ載せて常駐メモリを削る。
             let mut prefs = Prefs::load();
             device_hub::resident::init(&mut prefs);

@@ -18,6 +18,7 @@ Device HUB talks to devices directly over HID. The interface is generated from e
 |---|---|
 | **Mice** | DPI stages, polling rate, LOD, motion options, debounce, sleep, button remapping, macros, Hall-effect button calibration, battery and wireless sleep state |
 | **Magnetic keyboards** | Keymap and onboard layers, per-key actuation, rapid trigger, deadzones, lighting, advanced keys, macros, calibration, live travel depth |
+| **Keypads** | Single-key remapping on the Razer Tartarus V2 while Device HUB is running |
 | **USB DACs** | Parametric EQ editing for supported DACs |
 | **Automation** | Per-application profiles selected by foreground executable, import/export, presets, undo, command palette |
 | **Streaming and measurement** | OBS press-depth overlay plugin and USB polling-rate measurement |
@@ -54,11 +55,21 @@ No browser configurator or vendor application should be open at the same time: H
 | HTS Plus Pro — wired and 2.4 GHz dongle | Verified: settings, DPI, buttons, macros, polling 125–8K, magnetic-button calibration/travel, sleep/wake handling |
 | HTX Ultra 3950 — wired | Verified: settings read/write, SPDT, polling, LOD, DPI, buttons, macros |
 | SU66 Max | Verified: keymap, lighting, per-key performance, polling, OS/debounce/sleep, configurations, advanced keys, macros, live travel, calibration |
+| Razer Tartarus V2 (USB) | This fork on Windows x64. Tested 01 → 7, D-pad up → 8, unmodified 02 → 2 and return to normal mode. |
 | ATK F1 V3 ULTIMATE+ — wired and dongle | Verified: firmware/battery, DPI/stage colors, polling, LOD, motion options, debounce, sleep, button keys, profiles, factory reset |
 | TP55 / WalkPlay USB DAC | Verified: parametric EQ read/write |
 | LAMZU MAYA X V2 | Protocol implementation present; see [docs/LAMZU_MAYA_X_V2_AUDIT2.md](docs/LAMZU_MAYA_X_V2_AUDIT2.md). Some functions remain unverified or unsupported |
 
 Unsupported or partially supported devices may appear in demo/home lists; that does not mean every setting is verified.
+
+### Razer Tartarus V2 on Windows x64
+
+Build this fork locally. Quit Synapse from the tray and leave the existing Razer driver and RazerAppEngine 4.0.896 installed.
+Only the tested `mapping_engine.dll` 1.3.17.2 is accepted. The DLL is supplied by the local installation.
+Select the keypad, open **キー割り当て**, assign keys, then enable **Device HUB の起動中にキーを変換**.
+The switch starts off. Device HUB stores the map on the PC and applies it while running, including in the tray.
+The 20 numbered keys, round button and four D-pad directions support individual keyboard keys.
+Lighting, macros, independent diagonal actions and the scroll wheel are outside this driver's scope.
 
 ## Add your own device
 

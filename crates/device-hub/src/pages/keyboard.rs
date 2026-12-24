@@ -56,6 +56,37 @@ pub fn action_label(kc: &KeyboardCaps, a: &KeyAction) -> (String, String) {
     }
 }
 
+fn factory_action(kc: &KeyboardCaps, layer: usize, key: usize) -> Option<KeyAction> {
+    if layer != 0 {
+        return None;
+    }
+    kc.factory_keymap.as_ref()?.get(key).copied()
+}
+
+fn key_caption(
+    kc: &KeyboardCaps,
+    layer: usize,
+    index: usize,
+    key: &LayoutKey,
+    action: KeyAction,
+) -> (String, Option<String>, bool) {
+    if let Some(default) = factory_action(kc, layer, index) {
+        let output = if action == KeyAction::Transparent {
+            default
+        } else {
+            action
+        };
+        return (
+            key.label.clone(),
+            Some(action_label(kc, &output).0),
+            output != default,
+        );
+    }
+    let (short, _) = action_label(kc, &action);
+    let changed = !same_key(&short, &key.label) && action != KeyAction::Transparent;
+    (short, changed.then(|| key.label.clone()), changed)
+}
+
 impl Shell {
     /// キーボード図。`on_click(shell, index, shift)`。
     pub fn keyboard_view(
@@ -221,7 +252,8 @@ impl Shell {
             .id(SharedString::from(format!("kbscroll:{id}")))
             .relative()
             .w_full()
-            .overflow_x_scroll().smooth_wheel()
+            .overflow_x_scroll()
+            .smooth_wheel()
             .child(motion::track(wrap))
             .child(board)
     }
@@ -249,11 +281,10 @@ impl Shell {
             .enumerate()
             .map(|(i, k)| {
                 let a = map.get(i).copied().unwrap_or(KeyAction::None);
-                let (short, _) = action_label(&kc, &a);
-                let remapped = !same_key(&short, &k.label) && !matches!(a, KeyAction::Transparent);
+                let (top, sub, remapped) = key_caption(&kc, layer, i, k, a);
                 Cap {
-                    top: short,
-                    sub: remapped.then(|| k.label.clone()),
+                    top,
+                    sub,
                     tint: remapped.then(|| theme::alpha(p.accent, 0.16)),
                     selected: sel == Some(i),
                     badge: adv_keys.contains(&i).then(|| "★".into()),
@@ -381,6 +412,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(theme::GAP))
+            .children(self.section_cards(crate::app::Tab::Keymap, window, cx))
             .child(board_card)
             .child(editor)
             .into_any_element()
@@ -553,6 +585,10 @@ impl Shell {
                 grid = grid.child(ui::faint("見つかりません"));
             }
         } else if gname == "特殊" {
+            let (reset, title, description) = match factory_action(kc, layer as usize, key) {
+                Some(a) => (a, "既定に戻す", action_label(kc, &a).1),
+                None => (KeyAction::Transparent, "透過", "下のレイヤー".into()),
+            };
             grid = grid
                 .child(
                     choice(
@@ -566,11 +602,11 @@ impl Shell {
                 .child(
                     choice(
                         "k-trans".into(),
-                        "透過".into(),
-                        Some("下のレイヤー".into()),
-                        cur == KeyAction::Transparent,
+                        title.into(),
+                        Some(description),
+                        cur == reset,
                     )
-                    .on_click(cx.listener(assign(KeyAction::Transparent))),
+                    .on_click(cx.listener(assign(reset))),
                 );
         } else if gname == "マクロ" {
             for m in 0..macro_slots {
@@ -1636,4 +1672,38 @@ fn same_key(a: &str, b: &str) -> bool {
             .unwrap_or(s)
     }
     norm(a) == norm(b)
+}
+
+#[cfg(test)]
+mod keypad_tests {
+    use super::{factory_action, key_caption};
+    use devhub_core::KeyAction;
+
+    #[test]
+    fn numbered_keys_keep_their_legend_and_only_edits_are_highlighted() {
+        let caps = devhub_core::tartarus::capabilities("test");
+        let spec = &caps.settings[0];
+        assert_eq!(
+            crate::app::tab_of_section(&spec.section, true),
+            crate::app::Tab::Keymap
+        );
+        let tabs = crate::app::tabs_for(&caps);
+        assert!(tabs.contains(&crate::app::Tab::Keymap));
+        assert!(!tabs.contains(&crate::app::Tab::Lighting));
+        let kc = caps.keyboard.unwrap();
+        for (i, key) in kc.layout.iter().enumerate() {
+            let default = factory_action(&kc, 0, i).unwrap();
+            let (top, sub, changed) = key_caption(&kc, 0, i, key, default);
+            assert_eq!(top, key.label);
+            assert!(sub.is_some() && !changed);
+        }
+        for (i, code, legend, output) in [(0, 0x24, "01", "7"), (21, 0x25, "十字↑", "8")] {
+            assert_eq!(
+                key_caption(&kc, 0, i, &kc.layout[i], KeyAction::Code(code)),
+                (legend.into(), Some(output.into()), true)
+            );
+        }
+        let standard = devhub_core::demo::keyboard_caps().keyboard.unwrap();
+        assert!(factory_action(&standard, 0, 0).is_none());
+    }
 }

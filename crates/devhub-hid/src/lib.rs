@@ -26,6 +26,7 @@ pub mod lamzu;
 #[allow(dead_code)]
 mod mousefit;
 mod mousefit8;
+mod tartarus;
 /// 生 HID チャネル。診断 example (axraw 等) が直接フレームを投げるために公開。
 #[doc(hidden)]
 pub mod transport;
@@ -55,6 +56,7 @@ fn driver_ready(kind: DriverKind) -> bool {
         DriverKind::Atk => true,
         DriverKind::Lamzu => true,
         DriverKind::LogitechG600 => true,
+        DriverKind::TartarusV2 => cfg!(windows),
         DriverKind::Unsupported => false,
     }
 }
@@ -83,6 +85,8 @@ type Watcher = Arc<dyn Fn(HubEvent) + Send + Sync>;
 
 impl HubBackend for RealHub {
     fn scan(&self) -> HubResult<Vec<DeviceInfo>> {
+        #[cfg(windows)]
+        tartarus::pause_if_conflict();
         let mut api = self.api.lock().unwrap_or_else(|p| p.into_inner());
         api.refresh_devices()
             .map_err(|e| HubError::Io(e.to_string()))?;
@@ -290,6 +294,7 @@ impl RealHub {
             DriverKind::Atk => Arc::new(atk::open(dev, info, events)?),
             DriverKind::Lamzu => Arc::new(lamzu::open(dev, info, events)?),
             DriverKind::LogitechG600 => Arc::new(g600::open(dev, info, events)?),
+            DriverKind::TartarusV2 => Arc::new(tartarus::open(dev, info, events)?),
             DriverKind::Unsupported => {
                 return Err(HubError::NotImplemented("このデバイスのドライバ"))
             }
@@ -324,4 +329,9 @@ fn fxhash(b: &[u8]) -> u32 {
         h = h.wrapping_mul(0x01000193);
     }
     h
+}
+
+/// アプリ終了時、ワーカースレッドの終了を待たず PC 側の変換を解除する。
+pub fn shutdown_host_mappings() {
+    tartarus::shutdown();
 }

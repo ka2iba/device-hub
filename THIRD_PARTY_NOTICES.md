@@ -29,3 +29,13 @@ with MIT terms for icons derived from Feather). See `licenses/lucide-LICENSE`.
 The repository documents observed protocol behavior and includes device
 report captures used as test fixtures. Copies of vendor web bundles and
 extracted source files are kept outside the tracked source tree.
+
+## Optional Razer Tartarus V2 integration
+
+The Windows driver loads the user's existing Razer mapping engine (Razer USA Ltd.)
+at runtime. This project does not bundle Razer binaries, profiles, logs or drivers.
+The HID and mapping descriptions document observations on a connected device and
+the installed DLL's interface. Public references for the key layout, scan codes and
+HID report fields include the [Razer Tartarus V2 guide](https://dl.razerzone.com/master-guides/RazerSynapse3/TartarusV2-00000555-en.pdf#page=9),
+[Microsoft keyboard input documentation](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-keyboard-input)
+and the [OpenRazer report definitions](https://github.com/openrazer/openrazer/blob/master/driver/razerchromacommon.c).

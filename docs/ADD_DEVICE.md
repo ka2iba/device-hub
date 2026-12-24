@@ -25,6 +25,7 @@
 | ATK F1 V3 ULTIMATE+ | 実機依存 | 16B 中継 | `atk.rs` | ATK HUB | **有線+ドングル実機検証済** (AGENTS.md の現状を参照) |
 | LAMZU MAYA X V2 | 249b/実機依存 | feature report | `lamzu.rs` | LAMZU Aurora | プロトコル実装あり・一部未検証 (LAMZU_MAYA_X_V2_AUDIT2.md) |
 | Logitech G600 (有線) | 046D:C24A | FF80 / 80 | LogitechG600 (`g600.rs`) | — | Phase 1 実装済み / 保存の実機検証待ち |
+| Razer Tartarus V2 (有線) | 1532:022B | 01 / 02 (MI_02) | TartarusV2 (`tartarus/`) | — | Windows x64、既存 Razer ドライバーと DLL で 01 と十字↑の割り当て、02 の素通しとモード復帰を確認。詳細は PROTOCOL_NOTES §7 |
 
 **接続方式でプロトコルが変わる点に注意**: mouse.fit の新プロトコル (64B feature report) は
 有線機種専用 — 8K ドングルは Windows の feature report を一切持たず、ドングル経由は

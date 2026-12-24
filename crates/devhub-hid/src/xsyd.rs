@@ -2136,6 +2136,7 @@ fn build_caps(xs: &XsydInfo) -> Capabilities {
         mouse: None,
         keyboard: Some(KeyboardCaps {
             layout: registry::su66max_layout(),
+            factory_keymap: None,
             layers: (0..xs.layers)
                 .map(|i| {
                     if i == 0 {

@@ -95,6 +95,7 @@ pub fn tab_of_section(section: &str, keyboard: bool) -> Tab {
     use devhub_core::section::*;
     match section {
         PERFORMANCE | SENSOR | CLICK | MAGNETIC | POWER if !keyboard => Tab::Performance,
+        KEYMAP if keyboard => Tab::Keymap,
         LIGHTING => Tab::Lighting,
         AUDIO => Tab::Audio,
         _ => Tab::System,

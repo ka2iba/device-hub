@@ -1227,8 +1227,11 @@ dependencies = [
  "cbc",
  "devhub-core",
  "hidapi",
+ "libloading",
  "md-5",
  "serde_json",
+ "sha2 0.10.9",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

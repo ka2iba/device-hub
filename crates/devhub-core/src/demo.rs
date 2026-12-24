@@ -43,6 +43,7 @@ impl DemoHub {
             )),
             Arc::new(DemoDriver::dac()),
             Arc::new(DemoDriver::lamzu()),
+            Arc::new(DemoDriver::tartarus()),
         ];
         drivers.shrink_to_fit();
         Self {
@@ -156,6 +157,51 @@ impl DemoDriver {
                     percent: Some(p),
                     charging: false,
                 }),
+                supported: true,
+                asleep: false,
+                board_id: None,
+            },
+            caps,
+            state: Mutex::new(state.clone()),
+            saved: Mutex::new(Default::default()),
+            factory: state,
+            born: Instant::now(),
+        }
+    }
+
+    fn tartarus() -> Self {
+        let caps = crate::tartarus::capabilities(
+            "デモ用の疑似動作です。実際のキー入力や本体の設定には影響しません。",
+        );
+        let state = DeviceState {
+            profile: ProfileState::default(),
+            settings: [(crate::tartarus::ENABLE.into(), SettingValue::Bool(false))].into(),
+            mouse: None,
+            keyboard: Some(KeyboardState {
+                keymap: vec![crate::tartarus::defaults()],
+                perf: vec![],
+                advanced: vec![],
+                macros: vec![],
+            }),
+            lighting: BTreeMap::new(),
+            peq: None,
+            unsaved: false,
+        };
+        Self {
+            info: DeviceInfo {
+                id: DeviceId("demo:tartarus-v2".into()),
+                kind: DeviceKind::Keyboard,
+                name: "Razer Tartarus V2".into(),
+                vendor: "Razer".into(),
+                model: "tartarus-v2".into(),
+                vid: 0x1532,
+                pid: 0x022b,
+                transport: Transport::Wired,
+                firmware: None,
+                dongle_firmware: None,
+                serial: None,
+                driver: DriverKind::TartarusV2,
+                battery: None,
                 supported: true,
                 asleep: false,
                 board_id: None,
@@ -354,14 +400,13 @@ impl DeviceDriver for DemoDriver {
                 }
             }
             Change::KeyMapReset { layer } => {
-                let defaults = keyboard_state(&self.caps);
                 let k = s
                     .keyboard
                     .as_mut()
                     .ok_or(HubError::Unsupported("keyboard"))?;
                 if let (Some(dst), Some(src)) = (
                     k.keymap.get_mut(layer as usize),
-                    defaults
+                    self.factory
                         .keyboard
                         .as_ref()
                         .and_then(|d| d.keymap.get(layer as usize)),
@@ -423,11 +468,7 @@ impl DeviceDriver for DemoDriver {
         let msg = match id {
             "reset_profile" | "factory_reset" | "reset_keymap" | "reset_perf"
             | "reset_lighting" => {
-                let fresh = if self.caps.keyboard.is_some() {
-                    keyboard_state(&self.caps)
-                } else {
-                    mouse_state(&self.caps)
-                };
+                let fresh = self.factory.clone();
                 *self.state.lock().unwrap_or_else(|p| p.into_inner()) = fresh;
                 return Ok(ActionOutcome {
                     message: Some("初期設定に戻しました (デモ)".into()),
@@ -1134,6 +1175,7 @@ pub fn keyboard_caps() -> Capabilities {
         mouse: None,
         keyboard: Some(KeyboardCaps {
             layout,
+            factory_keymap: None,
             layers: vec!["メイン".into(), "Fn".into()],
             catalog: xsyd_catalog(),
             combos: true,
@@ -1588,5 +1630,55 @@ fn lamzu_state(caps: &Capabilities) -> DeviceState {
         keyboard: None,
         lighting: BTreeMap::new(),
         peq: None,
+    }
+}
+
+#[cfg(test)]
+mod tartarus_tests {
+    use super::*;
+
+    #[test]
+    fn host_keymap_is_an_opt_in_simulation() {
+        let d = DemoDriver::tartarus();
+        let id = crate::tartarus::ENABLE;
+        let caps = d.caps();
+        let toggle = caps.setting(id).unwrap();
+        assert_eq!(toggle.section, section::KEYMAP);
+        assert_eq!(toggle.kind, SettingKind::Toggle);
+        assert!(toggle.help.as_deref().unwrap().contains("疑似動作"));
+        let original = d.read().unwrap();
+        assert_eq!(original.settings[id], SettingValue::Bool(false));
+        for enabled in [true, false] {
+            d.apply(&Change::Setting {
+                id: id.into(),
+                value: SettingValue::Bool(enabled),
+            })
+            .unwrap();
+            let state = d.read().unwrap();
+            assert_eq!(state.settings[id], SettingValue::Bool(enabled));
+            assert_eq!(state.keyboard, original.keyboard);
+        }
+    }
+
+    #[test]
+    fn reset_restores_the_keypad_factory_layer() {
+        let d = DemoDriver::tartarus();
+        let caps = d.caps().keyboard.unwrap();
+        let factory = d.read().unwrap();
+        assert_eq!(caps.layout.len(), 25);
+        assert_eq!(caps.layers.len(), 1);
+        assert_eq!(
+            factory.keyboard.as_ref().unwrap().keymap,
+            vec![crate::tartarus::defaults()]
+        );
+        d.apply(&Change::KeyMap {
+            layer: 0,
+            key: 7,
+            action: KeyAction::None,
+        })
+        .unwrap();
+        assert_ne!(d.read().unwrap(), factory);
+        d.apply(&Change::KeyMapReset { layer: 0 }).unwrap();
+        assert_eq!(d.read().unwrap(), factory);
     }
 }

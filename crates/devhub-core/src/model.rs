@@ -75,6 +75,8 @@ pub enum DriverKind {
     /// 未割り当て (検出だけできる)。
     Unsupported,
     LogitechG600,
+    /// Tartarus V2 の Windows ホスト側キー割り当て。
+    TartarusV2,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -223,6 +225,8 @@ pub mod section {
     pub const LIGHTING: &str = "lighting";
     /// キーボード全体: OS 種別・Win キーロック・チャタリング防止等。
     pub const KEYBOARD: &str = "keyboard";
+    /// キー割り当て画面の、レイヤーに依存しない制御。
+    pub const KEYMAP: &str = "keymap";
     /// 接続・レシーバー。
     pub const CONNECTION: &str = "connection";
     /// USB DAC 系のオーディオ設定 (EQ・フィルター・バランス等)。
@@ -1064,6 +1068,8 @@ pub struct LightingState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeyboardCaps {
     pub layout: Vec<LayoutKey>,
+    /// 刻印と出力が異なる機器の基本レイヤー。layout 順の既定動作を表示と個別リセットに使う。
+    pub factory_keymap: Option<Vec<KeyAction>>,
     /// レイヤー名 ("メイン", "Fn1" …)。
     pub layers: Vec<String>,
     /// 割り当て候補 (グループ順に UI に並ぶ)。
