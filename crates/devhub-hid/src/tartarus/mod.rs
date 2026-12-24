@@ -12,14 +12,44 @@ mod profile;
 use crate::Watcher;
 use devhub_core::*;
 use hidapi::HidDevice;
-use profile::Profile;
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex, Weak},
-};
+use profile::{Profile, Store};
+use std::sync::{Arc, Mutex, Weak};
 
 use devhub_core::tartarus::ENABLE;
-static SESSION: Mutex<Weak<Mutex<Runtime>>> = Mutex::new(Weak::new());
+// open と shutdown を同じロックで直列化する。未接続で終了した場合も
+// 待機中のワーカーが後から新しい変換セッションを開始できないようにする。
+struct Session {
+    closing: bool,
+    runtime: Weak<Mutex<Runtime>>,
+}
+
+impl Session {
+    const fn new() -> Self {
+        Self {
+            closing: false,
+            runtime: Weak::new(),
+        }
+    }
+
+    fn check_open(&self) -> HubResult<()> {
+        if self.closing {
+            return Err(HubError::Disconnected);
+        }
+        if self.runtime.upgrade().is_some() {
+            return Err(HubError::Invalid(
+                "Tartarus V2 は 1 台だけ使用できます".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn begin_shutdown(&mut self) -> Option<Arc<Mutex<Runtime>>> {
+        self.closing = true;
+        self.runtime.upgrade()
+    }
+}
+
+static SESSION: Mutex<Session> = Mutex::new(Session::new());
 
 struct Runtime {
     #[cfg(windows)]
@@ -32,8 +62,7 @@ struct Runtime {
     engine: Option<engine::Engine>,
     #[cfg(windows)]
     owner: mode::Ownership,
-    config: Profile,
-    path: PathBuf,
+    store: Store,
     closed: bool,
 }
 impl Runtime {
@@ -51,13 +80,14 @@ impl Runtime {
         }
         Ok(())
     }
-    // 変換を停止したら次回接続時もオフにする。既存のキー割り当ては維持する。
-    fn disable(&mut self) -> HubResult<()> {
-        if self.config.enabled {
-            self.config.enabled = false;
-            self.config.save(&self.path)?;
+    fn close(&mut self) {
+        self.closed = true;
+        if let Err(e) = self.stop() {
+            eprintln!("{e}");
         }
-        Ok(())
+        if let Err(e) = self.store.flush() {
+            eprintln!("{e}");
+        }
     }
 
     fn switch(&mut self, next: &Profile) -> HubResult<()> {
@@ -85,7 +115,7 @@ impl Runtime {
         if self.closed {
             return Err(HubError::Disconnected);
         }
-        let mut next = self.config.clone();
+        let mut next = self.store.current.clone();
         match change {
             Change::Setting {
                 id,
@@ -93,23 +123,27 @@ impl Runtime {
             } if id == ENABLE => next.enabled = *on,
             _ => next.map = keymap::edit(&next.map, change)?,
         }
-        if self.config == next {
-            return if next.enabled { Ok(()) } else { self.stop() };
+        if self.store.current == next {
+            if !next.enabled {
+                let stopped = self.stop();
+                self.store.flush()?;
+                stopped?;
+            }
+            return Ok(());
         }
         // 書き込みに失敗した状態を UI に適用済みと表示しない。変換失敗時は通常入力へ戻す。
-        if let Err(e) = self.switch(&next).and_then(|()| next.save(&self.path)) {
+        if let Err(e) = self.switch(&next).and_then(|()| self.store.commit(next)) {
             let stopped = self.stop();
-            self.disable()?;
+            self.store.disable()?;
             stopped?;
             return Err(e);
         }
-        self.config = next;
         Ok(())
     }
 }
 impl Drop for Runtime {
     fn drop(&mut self) {
-        let _ = self.stop();
+        self.close();
     }
 }
 
@@ -117,7 +151,7 @@ impl Drop for Runtime {
 // 自分の登録を解除し、Synapse が管理するモードには書き込まない。
 #[cfg(windows)]
 pub(crate) fn pause_if_conflict() {
-    let Some(state) = SESSION.try_lock().ok().and_then(|s| s.upgrade()) else {
+    let Some(state) = SESSION.try_lock().ok().and_then(|s| s.runtime.upgrade()) else {
         return;
     };
     let Ok(mut runtime) = state.try_lock() else {
@@ -128,7 +162,7 @@ pub(crate) fn pause_if_conflict() {
     }
     drop(runtime.engine.take());
     runtime.owner.hand_off();
-    if let Err(e) = runtime.disable() {
+    if let Err(e) = runtime.store.disable() {
         eprintln!("{e}");
     }
     let event = runtime
@@ -142,10 +176,12 @@ pub(crate) fn pause_if_conflict() {
 }
 
 pub(crate) fn shutdown() {
-    if let Some(runtime) = SESSION.lock().unwrap_or_else(|e| e.into_inner()).upgrade() {
-        let mut runtime = runtime.lock().unwrap_or_else(|e| e.into_inner());
-        runtime.closed = true;
-        let _ = runtime.stop();
+    let active = SESSION
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .begin_shutdown();
+    if let Some(runtime) = active {
+        runtime.lock().unwrap_or_else(|e| e.into_inner()).close();
     }
 }
 
@@ -158,17 +194,13 @@ pub(crate) struct Driver {
 pub(crate) fn open(dev: HidDevice, info: DeviceInfo, events: Option<Watcher>) -> HubResult<Driver> {
     // callback はプロセス共通。別のドライバで終了時の復元先を上書きしない。
     let mut session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
-    if session.upgrade().is_some() {
-        return Err(HubError::Invalid(
-            "Tartarus V2 は 1 台だけ使用できます".into(),
-        ));
-    }
+    session.check_open()?;
     #[cfg(not(windows))]
     let _ = (dev, events);
     #[cfg(windows)]
     let mut info = info;
-    let path = profile::path()?;
-    let config = Profile::load(&path)?;
+    let store = Store::open(profile::path()?)?;
+    let config = store.current.clone();
     #[cfg(windows)]
     if matches!(engine::synapse_running(), Ok(false)) {
         info.firmware = mode::firmware(&dev).ok()
@@ -180,8 +212,7 @@ pub(crate) fn open(dev: HidDevice, info: DeviceInfo, events: Option<Watcher>) ->
         events,
         #[cfg(windows)]
         id: info.id.clone(),
-        config: config.clone(),
-        path,
+        store,
         closed: false,
         #[cfg(windows)]
         engine: None,
@@ -192,7 +223,7 @@ pub(crate) fn open(dev: HidDevice, info: DeviceInfo, events: Option<Watcher>) ->
     if config.enabled {
         if let Err(e) = state.switch(&config) {
             let stopped = state.stop();
-            state.disable()?;
+            state.store.disable()?;
             note = Some(match stopped {
                 Ok(()) => format!("接続時の自動適用に失敗しました。{e}"),
                 Err(restore) => format!("通常モードへの復帰に失敗しました。{restore}"),
@@ -200,7 +231,7 @@ pub(crate) fn open(dev: HidDevice, info: DeviceInfo, events: Option<Watcher>) ->
         }
     }
     let state = Arc::new(Mutex::new(state));
-    *session = Arc::downgrade(&state);
+    session.runtime = Arc::downgrade(&state);
     Ok(Driver { info, state, note })
 }
 
@@ -234,9 +265,10 @@ impl DeviceDriver for Driver {
         capabilities(self.note.as_deref())
     }
     fn read(&self) -> HubResult<DeviceState> {
-        Ok(snapshot(
-            &self.state.lock().unwrap_or_else(|p| p.into_inner()).config,
-        ))
+        let runtime = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let mut state = snapshot(&runtime.store.current);
+        state.unsaved = runtime.store.pending_disable;
+        Ok(state)
     }
     fn apply(&self, change: &Change) -> HubResult<()> {
         self.state
@@ -248,6 +280,16 @@ impl DeviceDriver for Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shutdown_before_first_open_rejects_late_workers() {
+        let mut session = Session::new();
+        assert!(session.check_open().is_ok());
+        assert!(session.begin_shutdown().is_none());
+        assert!(matches!(session.check_open(), Err(HubError::Disconnected)));
+        assert!(session.begin_shutdown().is_none());
+        assert!(session.check_open().is_err());
+    }
+
     #[test]
     fn only_control_interface_is_registered() {
         let check = |page, usage| registry::match_device(0x1532, 0x022b, page, usage);

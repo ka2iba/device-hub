@@ -27,6 +27,47 @@ impl Default for Profile {
     }
 }
 
+/// 変換の停止だけは、保存に失敗した後も実際の状態をオフと表示し、
+/// 次のオフ操作または終了時にディスクへの反映を再試行する。
+pub(super) struct Store {
+    path: PathBuf,
+    pub(super) current: Profile,
+    pub(super) pending_disable: bool,
+}
+
+impl Store {
+    pub(super) fn open(path: PathBuf) -> HubResult<Self> {
+        Ok(Self {
+            current: Profile::load(&path)?,
+            path,
+            pending_disable: false,
+        })
+    }
+
+    pub(super) fn commit(&mut self, next: Profile) -> HubResult<()> {
+        next.save(&self.path)?;
+        self.current = next;
+        self.pending_disable = false;
+        Ok(())
+    }
+
+    pub(super) fn disable(&mut self) -> HubResult<()> {
+        if self.current.enabled {
+            self.current.enabled = false;
+            self.pending_disable = true;
+        }
+        self.flush()
+    }
+
+    pub(super) fn flush(&mut self) -> HubResult<()> {
+        if self.pending_disable {
+            self.current.save(&self.path)?;
+            self.pending_disable = false;
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn path() -> HubResult<PathBuf> {
     std::env::var_os("APPDATA")
         .map(PathBuf::from)
@@ -121,6 +162,52 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn disabled_state_is_retried_after_a_failed_save() {
+        let dir = TestDir::new();
+        let path = dir.0.join("map.json");
+        let mut previous = Profile {
+            enabled: true,
+            ..Profile::default()
+        };
+        previous.map[0] = KeyAction::Code(0x29);
+        previous.save(&path).unwrap();
+        let mut store = Store::open(path.clone()).unwrap();
+
+        // 既存ファイルを親ディレクトリに指定して一時的な書き込み失敗を再現。
+        store.path = path.join("blocked");
+        assert!(store.disable().is_err());
+        assert!(!store.current.enabled && store.pending_disable);
+        assert!(store.flush().is_err());
+        assert!(store.pending_disable);
+        assert_eq!(Profile::load(&path).unwrap(), previous);
+        store.path = path.clone();
+        store.disable().unwrap();
+        assert!(!store.pending_disable);
+        previous.enabled = false;
+        assert_eq!(Profile::load(&path).unwrap(), previous);
+    }
+
+    #[test]
+    fn shutdown_flushes_only_outstanding_disables() {
+        let dir = TestDir::new();
+        let path = dir.0.join("map.json");
+        let mut store = Store::open(path.clone()).unwrap();
+        store
+            .commit(Profile {
+                enabled: true,
+                ..Profile::default()
+            })
+            .unwrap();
+        store.flush().unwrap();
+        assert!(Profile::load(&path).unwrap().enabled);
+        store.path = path.join("blocked");
+        assert!(store.disable().is_err());
+        store.path = path.clone();
+        store.flush().unwrap();
+        assert!(!Profile::load(&path).unwrap().enabled);
     }
 
     #[test]
